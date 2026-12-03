@@ -26,8 +26,18 @@
         <button id="btn-join" class="ghost" type="submit">加入房间</button>
       </form>
     </section>
-    <p class="lobby-entry-note">两人加入并选择阵营后，即可开局</p>
-  </div>
+      <p class="lobby-entry-note">两人加入并选择阵营后，即可开局</p>
+      <section id="server-setting" class="server-setting taped-paper" hidden>
+        <h2>服务器地址</h2>
+        <p>这个 App 不自带服务器。填写已经部署的地址，只保存在这台设备上。</p>
+        <form id="server-form">
+          <label for="in-server" class="sr-only">服务器地址</label>
+          <input id="in-server" placeholder="https://主机 或 主机:8787" autocomplete="url" inputmode="url" enterkeyhint="done">
+          <button id="btn-server" class="lobby-primary" type="submit">保存并连接</button>
+        </form>
+        <p id="server-status" class="muted" role="status"></p>
+      </section>
+    </div>
   <section id="lobby-room" class="lobby-waiting" hidden>
     <div class="room-ticket taped-paper">
       <h2 id="room-heading">房间已创建</h2>

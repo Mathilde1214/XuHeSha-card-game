@@ -1,14 +1,24 @@
 // 续禾杀 最简网页客户端：状态全部来自服务端的 viewFor()，客户端只发意图（protocol-v1）
 import { fx } from './fx.js';
 import { canPlay, WIND_ZH as WIND } from './engine.js';   // engine.js 由 client/build.ts 生成
+import { resolveWsUrl, serverToWs } from './server-url.js';
 const $ = (id) => document.getElementById(id);
 const FACTION = { sweet: '甜粽党', savory: '肉粽党' };
 const TYPE = { attack: '攻击', defense: '防御', resource: '资源', effect: '效果' };
 const COMBOS = { 'XHS-032': ['XHS-060'], 'XHS-055': ['XHS-045'], 'XHS-057': ['XHS-038'], 'XHS-058': ['XHS-038'] };
 const HELPERS = new Set(['XHS-060', 'XHS-045', 'XHS-038', 'XHS-067']);
-// 和房间服务同端口时走 /ws；单独用 5173 开发服务时连 8787（?ws= 可改端口）
-const WS_URL = location.port === '5173' || new URLSearchParams(location.search).get('ws')
-  ? `ws://${location.hostname}:${new URLSearchParams(location.search).get('ws') ?? 8787}/ws` : `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
+// 和房间服务同端口时走 /ws；单独用 5173 开发服务时连 8787（?ws= 可改端口）。
+// App 外壳（Capacitor）页面在本机，不能再用同源地址，改读本机保存的服务器地址。
+const SERVER_KEY = 'xhs-server';
+const isNativeShell = () => {
+  try { if (globalThis.Capacitor?.isNativePlatform?.()) return true; } catch { /* 浏览器里没有桥 */ }
+  if (location.protocol === 'capacitor:' || location.protocol === 'ionic:' || location.protocol === 'file:') return true;
+  return /; wv\)/.test(navigator.userAgent) && /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+};
+const wsUrl = () => resolveWsUrl({
+  protocol: location.protocol, hostname: location.hostname, host: location.host, port: location.port,
+  search: location.search, nativeShell: isNativeShell(), saved: localStorage.getItem(SERVER_KEY) ?? '',
+});
 
 let defs = {}, ws, view = null, seat = null, seq = 1, waiting = false, deadline = 0, timerPhase = '', clockOffset = 0;
 const logLines = [];
@@ -29,8 +39,16 @@ function saveToken(tk) { sessionStorage.setItem(TK, tk); localStorage.setItem(TK
 function dropToken(tk = sessionStorage.getItem(TK)) { sessionStorage.removeItem(TK); if (tk) localStorage.setItem(TKS, JSON.stringify(tokenList().filter((x) => x !== tk))); }
 let kicked = false, lostAt = 0, rematchVotes = [false, false], oppLeft = false;
 function connect() {
-  ws = new WebSocket(WS_URL);
+  const url = wsUrl();
+  if (!url) {
+    if (isNativeShell()) $('server-status').textContent = '还没有服务器地址。填写后才能联机。';
+    return;
+  }
+  if (ws && (ws.readyState === 0 || ws.readyState === 1) && ws.url === url) return;
+  if (ws) { const old = ws; ws = null; old.onclose = null; try { old.close(); } catch { /* 已关闭 */ } }
+  ws = new WebSocket(url);
   ws.onopen = () => {
+    if (!$('server-setting').hidden) $('server-status').textContent = `已连接 ${url}`;
     if (lostAt) { toast('已重新连上服务器'); lostAt = 0; }
     const tk = sessionStorage.getItem(TK), list = tokenList();
     if (tk || list.length) send({ t: 'resume', token: tk ?? undefined, tokens: list });
@@ -39,6 +57,7 @@ function connect() {
   ws.onmessage = (e) => onMsg(JSON.parse(e.data));
   ws.onclose = () => {
     if (kicked) return;
+    if (!$('server-setting').hidden) $('server-status').textContent = `没有连上 ${url}，正在重试…`;
     if (!lostAt) { lostAt = Date.now(); toast('和服务器断开，正在重连…（1 分钟内连回来可以接着打）'); }
     setTimeout(connect, 1500);
   };
@@ -375,8 +394,32 @@ $('btn-lobby-rules').onclick = $('btn-rules').onclick = () => {
   $('rules-close').onclick = () => closeModal();
 };
 // ---------- 大厅 ----------
-$('btn-create').onclick = () => { sessionStorage.removeItem(TK); send({ t: 'create_room' }); };
-$('join-form').onsubmit = e => { e.preventDefault(); sessionStorage.removeItem(TK); send({ t: 'join_room', code: $('in-code').value.trim() }); };
+function requireLink() {
+  if (!isNativeShell() || ws?.readyState === 1) return true;
+  $('server-setting').hidden = false;
+  toast(wsUrl() ? '正在连接服务器，请稍等再试' : '先填写上面的服务器地址');
+  return false;
+}
+function initServerSetting() {
+  const input = $('in-server');
+  const fromQuery = new URLSearchParams(location.search).get('server');
+  input.value = fromQuery || localStorage.getItem(SERVER_KEY) || '';
+  if (!isNativeShell()) return;
+  $('server-setting').hidden = false;
+  const url = wsUrl();
+  $('server-status').textContent = url ? `将连接 ${url}` : '还没有服务器地址。填写后才能联机。';
+  $('server-form').onsubmit = (e) => {
+    e.preventDefault();
+    const next = serverToWs(input.value);
+    if (!next) { $('server-status').textContent = '无法识别这个地址。可填 https://主机、主机:8787，或 ws://主机:8787/ws。'; return; }
+    localStorage.setItem(SERVER_KEY, input.value.trim());
+    $('server-status').textContent = `正在连接 ${next}`;
+    kicked = false; lostAt = 0;
+    connect();
+  };
+}
+$('btn-create').onclick = () => { if (!requireLink()) return; sessionStorage.removeItem(TK); send({ t: 'create_room' }); };
+$('join-form').onsubmit = e => { e.preventDefault(); if (!requireLink()) return; sessionStorage.removeItem(TK); send({ t: 'join_room', code: $('in-code').value.trim() }); };
 function setLobbyFriend(online, reconnecting = false) {
   $('lobby-friend-label').textContent = online ? '好友 · 已加入' : reconnecting ? '好友 · 等待重连' : '好友 · 等待加入';
   const avatar = $('friend-seat').querySelector('.seat-avatar'); avatar.textContent = online ? '友' : '?'; avatar.classList.toggle('empty', !online);
@@ -390,6 +433,7 @@ $('btn-lobby-back').onclick = () => { send({ t: 'leave' }); dropToken(); backToL
 
 for (const b of document.querySelectorAll('#faction button')) b.onclick = () => send({ t: 'pick_faction', faction: b.dataset.f });
 
-window.__xhs = { get view() { return view; }, get ws() { return ws; } };   // 联调/自动测试用
+window.__xhs = { get view() { return view; }, get ws() { return ws; }, get wsUrl() { return wsUrl(); } };   // 联调/自动测试用
+initServerSetting();
 defs = await (await fetch('cards.json')).json();
 connect();
