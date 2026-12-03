@@ -1,0 +1,12 @@
+{
+  "appId": "app.xuhesha.card",
+  "appName": "续禾杀",
+  "webDir": "web",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}
